@@ -20,7 +20,7 @@ function harness(initial = "/tasks/task?tab=plots&keep=1") {
         cancelAnimations() {},
     };
     const map = {
-        _selectedSiteId: "",
+        _selectedSiteIds: [],
         _cleanup: [],
         isConnected: true,
         _olMap: {
@@ -30,10 +30,10 @@ function harness(initial = "/tasks/task?tab=plots&keep=1") {
         },
         dispatchEvent(event) {
             events.push(event.detail);
-            map._selectedSiteId = event.detail.siteId;
+            map._selectedSiteIds = event.detail.siteIds;
             viewport = event.detail.viewport
                 ? structuredClone(event.detail.viewport)
-                : { center: event.detail.siteId === "a" ? [1, 2] : [3, 4], zoom: 12, rotation: 0 };
+                : { center: event.detail.siteIds[0] === "a" ? [1, 2] : [3, 4], zoom: 12, rotation: 0 };
             moveend?.();
         },
     };
@@ -199,7 +199,7 @@ test("pending map-ready handlers and old extent requests cannot override newer n
     ready[1]();
     assert.equal(env.events.length, before);
     env.flushReady();
-    assert.equal(env.events.at(-1).siteId, "");
+    assert.equal(env.events.at(-1).siteIds.length, 0);
     assert.equal(aborted, 1);
 });
 

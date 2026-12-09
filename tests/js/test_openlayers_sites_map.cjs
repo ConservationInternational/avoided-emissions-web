@@ -21,9 +21,10 @@ function harness(fetch) {
         }),
     };
     const context = {
-        window: {},
+        window: { location: new URL("https://example.test/") },
         document,
         AbortController,
+        URL,
         console,
         fetch,
         setTimeout: (callback) => callback(),
@@ -38,7 +39,7 @@ function harness(fetch) {
     ).replace(/\}\)\(\);\s*$/, `
         globalThis.subject = { makeMvtTileLoadFunction, zoomToFeature, renderElement,
             renderAll, mountedMaps, focusTableRow, featureStyle, selectPlotSiteFromMap,
-            bindPlotSiteSelection, selectRankingYear };
+            bindPlotSiteSelection, selectRankingYear, setSelectedSites, filterPixelsBySite };
     })();`);
     context.window.ol = context.ol;
     vm.runInNewContext(source, context);
@@ -51,6 +52,7 @@ function mapElement() {
         _tileAborts: new Set(),
         _cleanup: [],
         _olMap: { addControl() {} },
+        getAttribute: () => null,
         isConnected: true,
     };
 }
@@ -125,7 +127,8 @@ test("table selection aborts the older extent lookup and fits only the latest fe
         pending.push({ resolve, signal: options.signal });
     }));
     const element = mapElement();
-    element.getAttribute = () => "/api/sites-tiles/set/{z}/{x}/{y}";
+    element.getAttribute = name =>
+        name === "data-tile-url" ? "/api/sites-tiles/set/{z}/{x}/{y}" : null;
     const map = { getView: () => ({ fit: extent => fits.push(extent) }) };
     const oldRequest = env.subject.zoomToFeature(element, map, "old-feature");
     const newRequest = env.subject.zoomToFeature(element, map, "new-feature");
@@ -338,4 +341,35 @@ test("unlabelled polygons share styles across site identities and zoom levels", 
         });
     }
     assert.equal(styleCount, 1);
+});
+
+test("task map polygons and pixels respect both source filters and explicit site selection", () => {
+    const env = harness();
+    env.ol.style = Object.fromEntries(
+        ["Fill", "Stroke", "Style", "Text"].map(name => [name, class {}]),
+    );
+    const features = ["a", "b", "c", "d"].map(id => ({
+        get: key => key === "site_id" ? id : undefined,
+        getGeometry: () => ({ getType: () => "MultiPolygon" }),
+    }));
+    let pixels;
+    const element = {
+        id: "task-sites-map",
+        _allowedSiteIds: new Set(["a", "b", "c"]),
+        _allPixelFeatures: features,
+        _pixelSource: { clear() {}, addFeatures: filtered => { pixels = filtered; } },
+    };
+    const style = env.subject.featureStyle(element);
+    for (const [selection, expected] of [
+        [[], ["a", "b", "c"]],
+        [["a", "c", "d"], ["a", "c"]],
+        [["b"], ["b"]],
+        [["d"], []],
+        [[], ["a", "b", "c"]],
+    ]) {
+        env.subject.setSelectedSites(element, selection);
+        env.subject.filterPixelsBySite(element);
+        assert.deepEqual(features.filter(feature => style(feature)).map(f => f.get("site_id")), expected);
+        assert.deepEqual(pixels.map(f => f.get("site_id")), expected);
+    }
 });

@@ -466,7 +466,12 @@ def test_site_selector_sort_modes_use_display_ids_and_matching_labels():
         for item in content.children
         if getattr(item, "id", None) == "site-defor-sort-options"
     )
-    assert store.data["by_site"] == [
+    for options in store.data.values():
+        assert all(option["title"] == option["label"] for option in options)
+    assert [
+        {"label": option["label"], "value": option["value"]}
+        for option in store.data["by_site"]
+    ] == [
         {"label": "A (Zulu)", "value": "canonical-b"},
         {"label": "B", "value": "canonical-c"},
         {"label": "C (alpha) (subsampled 25%)", "value": "canonical-a"},
@@ -474,7 +479,10 @@ def test_site_selector_sort_modes_use_display_ids_and_matching_labels():
         {"label": "D (Delta) [duplicat]", "value": "duplicate-b"},
         {"label": "E", "value": "canonical-d"},
     ]
-    assert store.data["by_name"] == [
+    assert [
+        {"label": option["label"], "value": option["value"]}
+        for option in store.data["by_name"]
+    ] == [
         {"label": "alpha (C) (subsampled 25%)", "value": "canonical-a"},
         {"label": "B", "value": "canonical-c"},
         {"label": "Delta (D) [duplicat]", "value": "duplicate-a"},

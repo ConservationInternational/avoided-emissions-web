@@ -248,7 +248,7 @@
             window.dash_clientside?.taskViewHistory?.beforeMapChange(normalized);
         }
         mapEl._selectedSiteIds = normalized;
-        mapEl._selectedSiteId = normalized[0] || "";
+        mapEl._selectedSiteSet = new Set(normalized);
         if (mapEl?._olSource && typeof mapEl._olSource.changed === "function") {
             mapEl._olSource.changed();
         }
@@ -259,6 +259,12 @@
 
     function setSelectedSite(mapEl, siteId) {
         setSelectedSites(mapEl, siteId ? [siteId] : []);
+    }
+
+    function isSiteVisible(mapEl, siteId) {
+        const selected = mapEl._selectedSiteSet;
+        return (!mapEl._allowedSiteIds || mapEl._allowedSiteIds.has(siteId)) &&
+            (mapEl.id !== "task-sites-map" || !selected?.size || selected.has(siteId));
     }
 
     function selectPlotSiteFromMap(mapEl, siteId) {
@@ -357,7 +363,7 @@
             }
 
             const siteId = normalizeSiteId(feature.get("site_id"));
-            if (!siteId || (mapEl._allowedSiteIds && !mapEl._allowedSiteIds.has(siteId))) {
+            if (!siteId || !isSiteVisible(mapEl, siteId)) {
                 return;
             }
             setSelectedSite(mapEl, siteId);
@@ -400,7 +406,7 @@
             if (siteId) {
                 setSelectedSite(el, siteId);
                 zoomToFeature(el, map, siteId);
-                filterPixelsBySite(el, siteId);
+                filterPixelsBySite(el);
             }
         };
         api.addEventListener("selectionChanged", onSelection);
@@ -478,17 +484,17 @@
         return function (feature) {
             const geomType = feature.getGeometry()?.getType();
             const siteId = normalizeSiteId(feature.get("site_id"));
-            if (mapEl._allowedSiteIds && !mapEl._allowedSiteIds.has(siteId)) {
+            if (!isSiteVisible(mapEl, siteId)) {
                 return null;
             }
-            const selectedSiteIds = new Set(mapEl._selectedSiteIds || []);
+            const explicitlySelected = mapEl._selectedSiteSet?.has(siteId);
             const zoom = mapEl._olMap?.getView()?.getZoom() || 0;
             const zoomBucket = Math.floor(zoom);
             const showPolygonLabel =
                 geomType !== "Point" &&
-                (zoomBucket >= minPolygonLabelZoom || selectedSiteIds.has(siteId));
+                (zoomBucket >= minPolygonLabelZoom || explicitlySelected);
             const selected = Boolean(siteId && (
-                selectedSiteIds.has(siteId) || mapEl._allowedSiteIds?.has(siteId)
+                explicitlySelected || mapEl._allowedSiteIds?.has(siteId)
             ));
             const displayId = normalizeSiteId(feature.get("display_site_id")) || siteId;
             const areaHa = feature.get("area_ha") || 0;
@@ -727,14 +733,14 @@
                 pixelSource.addFeatures(features);
                 mapEl._allPixelFeatures = features;
                 // Apply any pending site filter
-                filterPixelsBySite(mapEl, mapEl._pixelFilterSiteIds || []);
+                filterPixelsBySite(mapEl);
             })
             .catch(function () {
                 // Silently ignore fetch errors.
             });
     }
 
-    function filterPixelsBySite(mapEl, siteIds) {
+    function filterPixelsBySite(mapEl) {
         var source = mapEl._pixelSource;
         if (!source) {
             return;
@@ -743,14 +749,11 @@
         if (!allFeatures) {
             return;
         }
-        var normalized = (Array.isArray(siteIds) ? siteIds : [siteIds])
-            .map(normalizeSiteId).filter(Boolean);
-        mapEl._pixelFilterSiteIds = normalized;
         source.clear();
+        const selected = mapEl._selectedSiteSet;
         var filtered = allFeatures.filter(function (f) {
             const id = normalizeSiteId(f.get("site_id"));
-            return (!normalized.length || normalized.includes(id)) &&
-                (!mapEl._allowedSiteIds || mapEl._allowedSiteIds.has(id));
+            return isSiteVisible(mapEl, id) && (!selected?.size || selected.has(id));
         });
         source.addFeatures(filtered);
     }
@@ -924,7 +927,7 @@
             } else {
                 fitToAllSites(el, map);
             }
-            filterPixelsBySite(el, siteIds);
+            filterPixelsBySite(el);
         };
         el.addEventListener("zoom-to-site", zoomToSite);
         el._cleanup.push(function () { el.removeEventListener("zoom-to-site", zoomToSite); });
@@ -938,7 +941,7 @@
             }
             el._olSource.changed();
             el._olVtLayer?.changed();
-            filterPixelsBySite(el, el._selectedSiteIds || []);
+            filterPixelsBySite(el);
         };
         el.addEventListener("filter-sites", filterSites);
         el._cleanup.push(function () { el.removeEventListener("filter-sites", filterSites); });
@@ -1053,9 +1056,11 @@
             });
             el._featureBySiteId = featureBySiteId;
 
-            const currentSelected = (el._selectedSiteIds || [])
-                .filter(siteId => featureBySiteId[siteId]);
-            setSelectedSites(el, currentSelected);
+            if (el.id !== "task-sites-map") {
+                const currentSelected = (el._selectedSiteIds || [])
+                    .filter(siteId => featureBySiteId[siteId]);
+                setSelectedSites(el, currentSelected);
+            }
 
             if (dataChanged && features.length > 0) {
                 map.getView().fit(source.getExtent(), {

@@ -82,6 +82,18 @@ h1, h2, h3, h4, h5 {
     z-index: 1030;
 }
 
+/* Keep wrapped labels inside Dash's fixed-height virtualized rows. */
+#site-defor-selector .VirtualizedSelectOption {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    box-sizing: border-box;
+    line-height: 22px;
+    padding: 6px 8px;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+}
+
 .nav-tabs .nav-link {
     font-weight: 600;
 }

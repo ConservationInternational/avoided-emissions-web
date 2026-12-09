@@ -2187,6 +2187,8 @@ def _build_plots(
                 suffix += f" (subsampled {pct:.0f}%)"
             site_options.append({"label": label + suffix, "value": sid})
             site_options_by_name.append({"label": name_label + suffix, "value": sid})
+        for option in site_options + site_options_by_name:
+            option["title"] = option["label"]
         site_options.sort(
             key=lambda o: display_id_map.get(str(o["value"]), str(o["value"])).lower()
         )
@@ -2368,6 +2370,7 @@ def _build_plots(
                 multi=True,
                 searchable=True,
                 clearable=True,
+                optionHeight=56,
                 placeholder="Select one or more sites...",
                 className="mb-3",
                 style={"maxWidth": "400px"},
