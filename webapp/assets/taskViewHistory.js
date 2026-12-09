@@ -14,9 +14,15 @@
     let changingMap = false;
     let sequence = 0;
 
+    function selectedSiteIds(selection) {
+        const value = selection.sites ?? selection.site;
+        const ids = Array.isArray(value) ? value : value ? [value] : [];
+        return [...new Set(ids.map(String))];
+    }
+
     function viewKey(selection, tab) {
         return JSON.stringify([
-            tab, selection.site || "", selection.field || "", selection.value ?? null,
+            tab, selectedSiteIds(selection), selection.field || "", selection.value ?? null,
             selection.field2 || "", selection.value2 ?? null, selection.year ?? null,
         ]);
     }
@@ -40,7 +46,8 @@
         const el = mapElement();
         const saved = snapshot();
         if (restoring || changingMap || !el?._olMap || !saved ||
-            (el._selectedSiteId || "") !== (saved.selection.site || "")) {
+            JSON.stringify(el._selectedSiteIds || []) !==
+                JSON.stringify(selectedSiteIds(saved.selection))) {
             return;
         }
         const view = el._olMap.getView();
@@ -54,8 +61,11 @@
         }
     }
 
-    function beforeMapChange(siteId) {
-        if (!restoring && current && (siteId || "") !== (current.selection.site || "")) {
+    function beforeMapChange(siteIds) {
+        const requested = Array.isArray(siteIds) ? siteIds : siteIds ? [siteIds] : [];
+        if (!restoring && current &&
+            JSON.stringify(requested.map(String)) !==
+                JSON.stringify(selectedSiteIds(current.selection))) {
             saveViewport();
             changingMap = true;
         }
@@ -75,7 +85,7 @@
         if (!el) {
             return window.dash_clientside.no_update;
         }
-        const requested = siteId || "";
+        const requested = selectedSiteIds({ sites: siteId });
         const token = ++sequence;
         const path = window.location.pathname;
         beforeMapChange(requested);
@@ -85,10 +95,11 @@
             }
             watchMap(el);
             const saved = snapshot();
-            const viewport = saved && (saved.selection.site || "") === requested
+            const viewport = saved &&
+                JSON.stringify(selectedSiteIds(saved.selection)) === JSON.stringify(requested)
                 ? saved.viewport : null;
             el.dispatchEvent(new CustomEvent("zoom-to-site", {
-                detail: { siteId: requested, viewport },
+                detail: { siteIds: requested, viewport },
             }));
         };
         if (el._olMap) {
@@ -104,9 +115,9 @@
         const url = new URL(window.location.href);
         url.searchParams.set("tab", tabs[tab]);
         ["site", "field", "value", "field2", "value2", "year"].forEach(key => url.searchParams.delete(key));
-        if (selection.site) {
-            url.searchParams.set("site", selection.site);
-        }
+        selectedSiteIds(selection).forEach(siteId => {
+            url.searchParams.append("site", siteId);
+        });
         if (selection.field && selection.value != null) {
             url.searchParams.set("field", selection.field);
             url.searchParams.set("value", selection.value);
@@ -155,7 +166,7 @@
             current = next;
             restoring = null;
             changingMap = false;
-            zoomToSite(selection.site);
+            zoomToSite(selectedSiteIds(selection));
             return window.dash_clientside.no_update;
         }
         if (!current) {
@@ -164,11 +175,12 @@
             replace(saved && viewKey(saved.selection, saved.tab) === viewKey(selection, tab)
                 ? saved : next);
             window.history.replaceState(window.history.state, "", urlForView(selection, tab));
-            zoomToSite(selection.site);
+            zoomToSite(selectedSiteIds(selection));
         } else if (viewKey(current.selection, current.tab) !== viewKey(selection, tab)) {
             saveViewport();
             const previous = snapshot();
-            if ((current.selection.site || "") === (selection.site || "")) {
+            if (JSON.stringify(selectedSiteIds(current.selection)) ===
+                JSON.stringify(selectedSiteIds(selection))) {
                 next.viewport = previous?.viewport || null;
             }
             current = next;

@@ -171,18 +171,94 @@
         });
     }
 
-    function setSelectedSite(mapEl, siteId) {
-        const normalized = normalizeSiteId(siteId);
-        if (mapEl.id === "task-sites-map" && normalized !== (mapEl._selectedSiteId || "")) {
+    async function zoomToSites(mapEl, map, siteIds) {
+        const ids = [...new Set(siteIds.map(normalizeSiteId).filter(Boolean))];
+        if (ids.length < 2) {
+            if (ids.length) {
+                zoomToFeature(mapEl, map, ids[0]);
+            } else {
+                fitToAllSites(mapEl, map);
+            }
+            return;
+        }
+        const tileUrl = mapEl.getAttribute("data-tile-url") || "";
+        const collection = tileUrl.match(/\/api\/(sites|task-sites)-tiles\/([^/]+)\//);
+        if (collection) {
+            mapEl._lookupAbort?.abort();
+            const controller = new AbortController();
+            mapEl._lookupAbort = controller;
+            const generation = mapEl._requestGeneration;
+            const route = collection[1] === "sites" ? "site-feature" : "task-site-feature";
+            try {
+                const bounds = await Promise.all(ids.map(async siteId => {
+                    const url = "/api/" + route + "/" + collection[2] + "/" +
+                        encodeURIComponent(siteId);
+                    const response = await fetch(url, {
+                        credentials: "same-origin", signal: controller.signal,
+                        headers: taskRequestHeaders(mapEl, url),
+                    });
+                    if (!response.ok || response.redirected) {
+                        throw new Error("Could not load site details.");
+                    }
+                    return (await response.json()).bounds;
+                }));
+                if (controller.signal.aborted || generation !== mapEl._requestGeneration ||
+                    !mapEl.isConnected) {
+                    return;
+                }
+                const combined = bounds.filter(Boolean).reduce((extent, bound) => ({
+                    west: Math.min(extent.west, bound.west ?? bound.minx),
+                    south: Math.min(extent.south, bound.south ?? bound.miny),
+                    east: Math.max(extent.east, bound.east ?? bound.maxx),
+                    north: Math.max(extent.north, bound.north ?? bound.maxy),
+                }), { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity });
+                if (Number.isFinite(combined.west)) {
+                    fitBounds(map, combined);
+                }
+            } catch (error) {
+                if (error.name !== "AbortError" && !controller.signal.aborted &&
+                    generation === mapEl._requestGeneration && mapEl.isConnected) {
+                    showMapStatus(mapEl, "Could not load site details. Select the sites to retry.");
+                }
+            }
+            return;
+        }
+        const extent = ol.extent.createEmpty();
+        ids.forEach(siteId => {
+            const geometry = mapEl._featureBySiteId?.[siteId]?.getGeometry();
+            if (geometry) {
+                ol.extent.extend(extent, geometry.getExtent());
+            }
+        });
+        if (ol.extent.isEmpty(extent)) {
+            return;
+        }
+        map.getView().fit(extent, {
+            padding: [25, 25, 25, 25], duration: 250, maxZoom: 12,
+        });
+    }
+
+    function setSelectedSites(mapEl, siteIds) {
+        const normalized = [...new Set(
+            (Array.isArray(siteIds) ? siteIds : [siteIds])
+                .map(normalizeSiteId).filter(Boolean),
+        )];
+        if (mapEl.id === "task-sites-map" &&
+            JSON.stringify(normalized) !== JSON.stringify(mapEl._selectedSiteIds || [])) {
             window.dash_clientside?.taskViewHistory?.beforeMapChange(normalized);
         }
-        mapEl._selectedSiteId = normalized || "";
+        mapEl._selectedSiteIds = normalized;
+        mapEl._selectedSiteId = normalized[0] || "";
         if (mapEl?._olSource && typeof mapEl._olSource.changed === "function") {
             mapEl._olSource.changed();
         }
         if (mapEl?._olVtLayer && typeof mapEl._olVtLayer.changed === "function") {
             mapEl._olVtLayer.changed();
         }
+    }
+
+    function setSelectedSite(mapEl, siteId) {
+        setSelectedSites(mapEl, siteId ? [siteId] : []);
     }
 
     function selectPlotSiteFromMap(mapEl, siteId) {
@@ -405,14 +481,14 @@
             if (mapEl._allowedSiteIds && !mapEl._allowedSiteIds.has(siteId)) {
                 return null;
             }
-            const selectedSiteId = normalizeSiteId(mapEl._selectedSiteId);
+            const selectedSiteIds = new Set(mapEl._selectedSiteIds || []);
             const zoom = mapEl._olMap?.getView()?.getZoom() || 0;
             const zoomBucket = Math.floor(zoom);
             const showPolygonLabel =
                 geomType !== "Point" &&
-                (zoomBucket >= minPolygonLabelZoom || siteId === selectedSiteId);
+                (zoomBucket >= minPolygonLabelZoom || selectedSiteIds.has(siteId));
             const selected = Boolean(siteId && (
-                siteId === selectedSiteId || mapEl._allowedSiteIds?.has(siteId)
+                selectedSiteIds.has(siteId) || mapEl._allowedSiteIds?.has(siteId)
             ));
             const displayId = normalizeSiteId(feature.get("display_site_id")) || siteId;
             const areaHa = feature.get("area_ha") || 0;
@@ -651,14 +727,14 @@
                 pixelSource.addFeatures(features);
                 mapEl._allPixelFeatures = features;
                 // Apply any pending site filter
-                filterPixelsBySite(mapEl, mapEl._pixelFilterSiteId || "");
+                filterPixelsBySite(mapEl, mapEl._pixelFilterSiteIds || []);
             })
             .catch(function () {
                 // Silently ignore fetch errors.
             });
     }
 
-    function filterPixelsBySite(mapEl, siteId) {
+    function filterPixelsBySite(mapEl, siteIds) {
         var source = mapEl._pixelSource;
         if (!source) {
             return;
@@ -667,12 +743,13 @@
         if (!allFeatures) {
             return;
         }
-        var normalized = normalizeSiteId(siteId);
-        mapEl._pixelFilterSiteId = normalized;
+        var normalized = (Array.isArray(siteIds) ? siteIds : [siteIds])
+            .map(normalizeSiteId).filter(Boolean);
+        mapEl._pixelFilterSiteIds = normalized;
         source.clear();
         var filtered = allFeatures.filter(function (f) {
             const id = normalizeSiteId(f.get("site_id"));
-            return (!normalized || id === normalized) &&
+            return (!normalized.length || normalized.includes(id)) &&
                 (!mapEl._allowedSiteIds || mapEl._allowedSiteIds.has(id));
         });
         source.addFeatures(filtered);
@@ -831,34 +908,37 @@
 
         // Listen for zoom-to-site events from the Dash dropdown.
         const zoomToSite = function (evt) {
-            var siteId = (evt.detail && evt.detail.siteId) || "";
+            const siteIds = (Array.isArray(evt.detail?.siteIds)
+                ? evt.detail.siteIds
+                : [evt.detail?.siteId]).map(normalizeSiteId).filter(Boolean);
             el._lookupAbort?.abort();
             map.getView().cancelAnimations();
-            setSelectedSite(el, siteId);
+            setSelectedSites(el, siteIds);
             const viewport = evt.detail?.viewport;
             if (viewport) {
                 map.getView().setCenter(viewport.center);
                 map.getView().setZoom(viewport.zoom);
                 map.getView().setRotation(viewport.rotation);
-            } else if (siteId) {
-                zoomToFeature(el, map, siteId);
+            } else if (siteIds.length) {
+                zoomToSites(el, map, siteIds);
             } else {
                 fitToAllSites(el, map);
             }
-            filterPixelsBySite(el, siteId);
+            filterPixelsBySite(el, siteIds);
         };
         el.addEventListener("zoom-to-site", zoomToSite);
         el._cleanup.push(function () { el.removeEventListener("zoom-to-site", zoomToSite); });
 
         const filterSites = function (evt) {
             const ids = evt.detail?.siteIds;
+            const selectedIds = evt.detail?.selectedSiteIds;
             el._allowedSiteIds = Array.isArray(ids) ? new Set(ids.map(normalizeSiteId)) : null;
-            if (el._allowedSiteIds && !el._allowedSiteIds.has(el._selectedSiteId)) {
-                setSelectedSite(el, "");
+            if (Array.isArray(selectedIds)) {
+                setSelectedSites(el, selectedIds);
             }
             el._olSource.changed();
             el._olVtLayer?.changed();
-            filterPixelsBySite(el, el._selectedSiteId || "");
+            filterPixelsBySite(el, el._selectedSiteIds || []);
         };
         el.addEventListener("filter-sites", filterSites);
         el._cleanup.push(function () { el.removeEventListener("filter-sites", filterSites); });
@@ -973,12 +1053,9 @@
             });
             el._featureBySiteId = featureBySiteId;
 
-            const currentSelected = normalizeSiteId(el._selectedSiteId);
-            if (currentSelected && !featureBySiteId[currentSelected]) {
-                setSelectedSite(el, "");
-            } else if (currentSelected) {
-                setSelectedSite(el, currentSelected);
-            }
+            const currentSelected = (el._selectedSiteIds || [])
+                .filter(siteId => featureBySiteId[siteId]);
+            setSelectedSites(el, currentSelected);
 
             if (dataChanged && features.length > 0) {
                 map.getView().fit(source.getExtent(), {

@@ -353,123 +353,47 @@ def _users_tab(user_status=None):
     status = user_status if user_status in valid else "pending"
     return html.Div(
         [
-            dbc.Card(
+            dcc.Store(id="admin-user-action"),
+            dbc.Modal(
                 [
-                    dbc.CardHeader("User Access"),
-                    dbc.CardBody(
+                    dbc.ModalHeader(dbc.ModalTitle(id="admin-user-action-title")),
+                    dbc.ModalBody(
                         [
-                            html.P(
-                                "Users sign in with their Trends.Earth account. New "
-                                "users appear here as pending requests; app admins "
-                                "who can approve users are emailed by Trends.Earth "
-                                "when a request arrives. Select a user from the "
-                                "table, then choose an action.",
-                                className="text-muted small mb-3",
-                            ),
-                            dbc.Row(
+                            html.P(id="admin-user-action-target", className="fw-bold"),
+                            html.P(id="admin-user-action-description"),
+                            html.Div(
                                 [
-                                    dbc.Col(
-                                        [
-                                            dbc.Label("Selected user", size="sm"),
-                                            dbc.Select(
-                                                id="admin-user-select",
-                                                options=[],
-                                                placeholder="Select a user...",
-                                            ),
+                                    dbc.Label("Role", html_for="admin-role-select"),
+                                    dbc.Select(
+                                        id="admin-role-select",
+                                        options=[
+                                            {"label": "Member", "value": "member"},
+                                            {"label": "Admin", "value": "admin"},
                                         ],
-                                        xs=12,
-                                        md=4,
-                                    ),
-                                    dbc.Col(
-                                        [
-                                            dbc.Label("Role", size="sm"),
-                                            dbc.Select(
-                                                id="admin-role-select",
-                                                options=[
-                                                    {
-                                                        "label": "Member",
-                                                        "value": "member",
-                                                    },
-                                                    {
-                                                        "label": "Admin",
-                                                        "value": "admin",
-                                                    },
-                                                ],
-                                                value="member",
-                                            ),
-                                        ],
-                                        xs=6,
-                                        md=2,
-                                    ),
-                                    dbc.Col(
-                                        dbc.ButtonGroup(
-                                            [
-                                                dbc.Button(
-                                                    "Approve",
-                                                    id="admin-approve-btn",
-                                                    color="success",
-                                                    size="sm",
-                                                ),
-                                                dbc.Button(
-                                                    "Change Role",
-                                                    id="admin-role-btn",
-                                                    color="info",
-                                                    size="sm",
-                                                ),
-                                                dbc.Button(
-                                                    "Revoke Access",
-                                                    id="admin-revoke-btn",
-                                                    color="warning",
-                                                    size="sm",
-                                                ),
-                                                dbc.Button(
-                                                    "Delete App Data",
-                                                    id="admin-delete-btn",
-                                                    color="danger",
-                                                    size="sm",
-                                                ),
-                                            ]
-                                        ),
-                                        width="auto",
-                                        className="d-flex align-items-end",
-                                    ),
-                                ]
-                            ),
-                            html.Div(id="admin-user-action-result", className="mt-2"),
-                            dbc.Modal(
-                                [
-                                    dbc.ModalHeader(dbc.ModalTitle("Delete user data")),
-                                    dbc.ModalBody(
-                                        "Delete all of this user's analysis tasks, "
-                                        "results and other data from the Avoided "
-                                        "Emissions app? This cannot be undone. It does "
-                                        "not change their access or their Trends.Earth "
-                                        "account; use Revoke Access for that."
-                                    ),
-                                    dbc.ModalFooter(
-                                        [
-                                            dbc.Button(
-                                                "Cancel",
-                                                id="admin-delete-cancel",
-                                                color="secondary",
-                                                className="me-2",
-                                            ),
-                                            dbc.Button(
-                                                "Delete Data",
-                                                id="admin-delete-confirm",
-                                                color="danger",
-                                            ),
-                                        ]
+                                        value="member",
                                     ),
                                 ],
-                                id="admin-delete-modal",
-                                is_open=False,
-                                centered=True,
+                                id="admin-role-controls",
                             ),
                         ]
                     ),
+                    dbc.ModalFooter(
+                        [
+                            dbc.Button(
+                                "Cancel",
+                                id="admin-user-action-cancel",
+                                color="secondary",
+                                className="me-2",
+                            ),
+                            dbc.Button(id="admin-user-action-confirm"),
+                        ]
+                    ),
                 ],
-                className="ae-section-card mb-3",
+                id="admin-user-action-modal",
+                is_open=False,
+                centered=True,
+                backdrop="static",
+                keyboard=False,
             ),
             dbc.Card(
                 [
@@ -502,6 +426,7 @@ def _users_tab(user_status=None):
                                 ],
                                 className="ae-action-bar align-items-center mb-3",
                             ),
+                            html.Div(id="admin-user-action-result"),
                             _make_ag_grid(
                                 table_id="user-management-table",
                                 column_defs=USER_MANAGEMENT_COLUMNS,

@@ -666,12 +666,19 @@ three sections:
 
 A table of the Trends.Earth users who have requested or been granted access
 to this app, filterable by status (pending, active, revoked). The
-access-request email links to `/admin?status=pending`. Admins can:
+access-request email links to `/admin?status=pending`. Each row has a settings
+button that opens a menu for that user. Admins can:
 
 - Approve a pending request (with the selected role).
 - Change a user's role (`member` / `admin`).
 - Revoke access.
 - Delete a user's Avoided Emissions data.
+
+Approval is available for pending or revoked users; role changes and revocation
+are available for active users. Each action opens a dialog identifying the user.
+Approval and role changes include a role selector; revocation and data deletion
+require confirmation. Deleting app data does not revoke access or delete the
+Trends.Earth account.
 
 ### Covariates
 

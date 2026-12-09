@@ -8,7 +8,11 @@ import plotly.graph_objects as go
 import pytest
 from botocore.response import StreamingBody
 from callbacks import _registration as registration
-from callbacks._detail_builders import _add_range_error_bars, _build_plots
+from callbacks._detail_builders import (
+    _add_range_error_bars,
+    _build_plots,
+    _filter_selection_site_ids,
+)
 from callbacks._helpers import _render_share_links_list
 from callbacks._match_quality import _calculate_match_quality_summary
 from callbacks._plot_colors import CONTROL_COLOR, PROJECT_COLOR, TOP_SITE_COLORS
@@ -871,7 +875,8 @@ def test_zero_deforestation_still_has_map_and_selection_controls():
         plot_selection={"site": "site-1"},
     )
     components = {getattr(child, "id", None): child for child in content.children}
-    assert components["site-defor-selector"].value == "site-1"
+    assert components["site-defor-selector"].value == ["site-1"]
+    assert components["site-defor-selector"].multi
     assert "task-sites-map" in components
     assert "task-results-plots" in components
 
@@ -908,6 +913,10 @@ def test_source_field_filter_values_and_site_selection():
     assert callbacks["filter_site_ids"]({"field": "flag", "value": "false"}, attrs) == ["a"]
     assert callbacks["filter_site_ids"]({"field": "flag", "value": "null"}, attrs) == ["c"]
     assert callbacks["filter_site_ids"]({"field": "unknown", "value": "null"}, attrs) == []
+    assert _filter_selection_site_ids(
+        {"field": "region", "value": '"North"', "sites": ["a", "b", "c"]},
+        attrs,
+    ) == ["a", "c"]
 
 
 @pytest.mark.unit
@@ -1060,6 +1069,14 @@ def test_group_filter_rebuilds_aggregate_from_selected_results(mocker, share_tok
     assert "1 sites" in graphs[0].figure.layout.title.text
     assert graphs[5].figure.data[0].name == "All other sites (positive)"
     assert list(graphs[5].figure.data[0].y) == [2]
+    multi_site_content = update_plots(
+        {"sites": ["a", "c"]}, attributes, "task", share_token, {}
+    )
+    assert "Filtered to 2 sites" in multi_site_content[0].children
+    aggregate.assert_called_with(
+        "task", {"a", "c"}, 2, results_s3_uri="s3://bucket/output"
+    )
+    assert isinstance(multi_site_content[1], dbc.Card)
     message = update_plots(
         {"field": "region", "value": '"North"'},
         {"a": {"region": "South"}}, "task", None, {}
@@ -1105,7 +1122,7 @@ def test_secondary_filter_options_and_selection_preserve_ranking_year(monkeypatc
         "region", '"North"', None, "a", 0, 0, group,
         field2="country", value2='"A"',
     )
-    assert selected[0] == {**group, "site": "a"}
+    assert selected[0] == {**group, "sites": ["a"]}
     monkeypatch.setattr(
         registration, "callback_context",
         SimpleNamespace(triggered_id="site-filter-value"),
@@ -1115,7 +1132,7 @@ def test_secondary_filter_options_and_selection_preserve_ranking_year(monkeypatc
         field2="country", value2='"A"',
     )
     assert changed[0] == {"field": "region", "value": '"South"', "year": 2024}
-    assert changed[3] is None
+    assert changed[3] == []
     assert changed[-2:] == (None, None)
     monkeypatch.setattr(
         registration, "callback_context",
@@ -1444,10 +1461,10 @@ def test_site_selection_preserves_group_filter(monkeypatch):
         "region", '"North"', None, "site-1", 0, 0, group
     )
     assert result[:4] == (
-        {"field": "region", "value": '"North"', "site": "site-1"},
+        {"field": "region", "value": '"North"', "sites": ["site-1"]},
         registration.no_update,
         registration.no_update,
-        "site-1",
+        ["site-1"],
     )
     with pytest.raises(registration.PreventUpdate):
         callbacks["update_plot_selection"]("region", '"North"', None, "", 0, 0, group)
@@ -1458,9 +1475,13 @@ def test_site_selection_preserves_group_filter(monkeypatch):
         SimpleNamespace(triggered_id="site-defor-selector"),
     )
     result = callbacks["update_plot_selection"](
-        "region", '"North"', "site-2", "", 0, 0, group
+        "region", '"North"', ["site-2", "site-3"], "", 0, 0, group
     )
-    assert result[0] == {"field": "region", "value": '"North"', "site": "site-2"}
+    assert result[0] == {
+        "field": "region",
+        "value": '"North"',
+        "sites": ["site-2", "site-3"],
+    }
     assert result[1:4] == (
         registration.no_update,
         registration.no_update,
@@ -1482,7 +1503,7 @@ def test_site_selection_preserves_group_filter(monkeypatch):
         {"field": "region", "value": '"South"', "site": "site-1"},
     )
     assert result[0] == {"field": "region", "value": '"North"'}
-    assert result[3] is None
+    assert result[3] == []
     monkeypatch.setattr(
         registration,
         "callback_context",
@@ -1501,7 +1522,7 @@ def test_site_selection_preserves_group_filter(monkeypatch):
         group,
         registration.no_update,
         registration.no_update,
-        None,
+        [],
         "",
         registration.no_update,
         registration.no_update,
@@ -1516,7 +1537,7 @@ def test_site_selection_preserves_group_filter(monkeypatch):
     assert callbacks["update_plot_selection"](
         "region", '"North"', "site-1", "site-1", 0, 1, group
     ) == (
-        {}, None, None, None, "", registration.no_update, registration.no_update,
+        {}, None, None, [], "", registration.no_update, registration.no_update,
         None, None,
     )
 
@@ -1671,7 +1692,7 @@ def test_history_navigation_restores_controls_and_selection_together(
         expected,
         expected.get("field"),
         expected.get("value"),
-        expected.get("site"),
+        [expected["site"]] if expected.get("site") else expected.get("sites", []),
         "",
         [{"label": "North", "value": '"North"'}] if expected.get("field") else [],
         not bool(expected.get("field")),
@@ -1828,6 +1849,7 @@ def test_match_quality_callback_uses_current_group_and_site_selection(mocker):
             "field": "country / region",
             "value": '"Côte & Islands"',
         },
+        {"sites": ["canonical-site-a", "canonical-site-b"]},
         {"field": "active", "value": "false"},
         {"field": "class", "value": "null"},
         {
@@ -1851,7 +1873,7 @@ def test_plot_selection_query_round_trip_and_default_tab(selection):
 @pytest.mark.unit
 @pytest.mark.parametrize(
     "query", [
-        "?site=a&field=x", "?field=x", "?field=x&value=bad", "?site=a&site=b",
+        "?site=a&field=x", "?field=x", "?field=x&value=bad", "?field=x&field=y&value=null",
         "?field2=x&value2=null", "?field=x&value=null&field2=x&value2=null",
         "?field=x&value=null&field2=y", "?year=bad", "?year=2024&year=2025",
         "?year=0", "?year=10000",

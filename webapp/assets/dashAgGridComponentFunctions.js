@@ -67,6 +67,143 @@ dagcomponentfuncs.TaskLink = function (props) {
     );
 };
 
+dagcomponentfuncs.UserActions = function (props) {
+    var data = props.data || {};
+    var button = React.useRef(null);
+    var menu = React.useRef(null);
+    var state = React.useState(null);
+    var position = state[0];
+    var setPosition = state[1];
+    var label = data.name || data.email || "user";
+    var actions = [];
+    if (data.app_access === "pending" || data.app_access === "revoked") {
+        actions.push(["approve", "Approve"]);
+    }
+    if (data.app_access === "active") {
+        actions.push(["role", "Change Role"], ["revoke", "Revoke Access"]);
+    }
+    actions.push(["delete", "Delete App Data"]);
+
+    React.useEffect(function () {
+        if (!position) return;
+        menu.current.querySelector("button").focus();
+        function outside(event) {
+            if (!menu.current.contains(event.target) && !button.current.contains(event.target)) {
+                setPosition(null);
+            }
+        }
+        function close(event) {
+            if (event.type !== "scroll" || !menu.current.contains(event.target)) {
+                setPosition(null);
+            }
+        }
+        document.addEventListener("pointerdown", outside);
+        document.addEventListener("focusin", outside);
+        window.addEventListener("scroll", close, true);
+        window.addEventListener("resize", close);
+        return function () {
+            document.removeEventListener("pointerdown", outside);
+            document.removeEventListener("focusin", outside);
+            window.removeEventListener("scroll", close, true);
+            window.removeEventListener("resize", close);
+        };
+    }, [position]);
+
+    function openMenu() {
+        var rect = button.current.getBoundingClientRect();
+        var height = actions.length * 36 + 16;
+        setPosition({
+            left: Math.max(8, Math.min(rect.left, window.innerWidth - 196)),
+            top: Math.max(8, Math.min(rect.bottom + 4, window.innerHeight - height - 8)),
+        });
+    }
+
+    return React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(
+            "button",
+            {
+                ref: button,
+                type: "button",
+                className: "btn btn-outline-secondary btn-sm py-0",
+                disabled: !data.id,
+                title: "Settings for " + label,
+                "aria-label": "Settings for " + label,
+                "aria-haspopup": "menu",
+                "aria-expanded": !!position,
+                onClick: function (event) {
+                    event.stopPropagation();
+                    if (position) setPosition(null);
+                    else openMenu();
+                },
+                onKeyDown: function (event) {
+                    if (event.key === "ArrowDown") {
+                        event.preventDefault();
+                        event.stopPropagation();
+                        openMenu();
+                    }
+                },
+            },
+            "\u2699"
+        ),
+        // A portal keeps the menu outside AG Grid's clipped cells.
+        position && ReactDOM.createPortal(
+            React.createElement(
+                "div",
+                {
+                    ref: menu,
+                    className: "dropdown-menu show",
+                    role: "menu",
+                    "aria-label": "Actions for " + label,
+                    style: {
+                        position: "fixed",
+                        left: position.left,
+                        top: position.top,
+                        minWidth: "180px",
+                        zIndex: 1050,
+                    },
+                    onKeyDown: function (event) {
+                        var items = Array.from(menu.current.querySelectorAll("button"));
+                        var index = items.indexOf(document.activeElement);
+                        if (event.key === "Escape") {
+                            setPosition(null);
+                            button.current.focus();
+                        } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                            items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+                        } else if (event.key === "Home" || event.key === "End") {
+                            items[event.key === "Home" ? 0 : items.length - 1].focus();
+                        } else {
+                            return;
+                        }
+                        event.preventDefault();
+                        event.stopPropagation();
+                    },
+                },
+                actions.map(function (action) {
+                    return React.createElement(
+                        "button",
+                        {
+                            key: action[0],
+                            type: "button",
+                            role: "menuitem",
+                            className: "dropdown-item" + (action[0] === "delete" ? " text-danger" : ""),
+                            onClick: function (event) {
+                                event.stopPropagation();
+                                setPosition(null);
+                                button.current.focus();
+                                props.setData({ action: action[0], user_id: data.id });
+                            },
+                        },
+                        action[1]
+                    );
+                })
+            ),
+            document.body
+        )
+    );
+};
+
 dagcomponentfuncs.TaskParams = function (props) {
     var data = props.data || {};
     return React.createElement(

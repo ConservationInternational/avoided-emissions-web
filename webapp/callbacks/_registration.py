@@ -99,8 +99,10 @@ from callbacks._detail_builders import (
     _build_results_content,
     _build_selection_summary,
     _build_yearly_results,
+    _filter_group_site_ids,
     _filter_selection_site_ids,
     _filter_site_ids,
+    _selection_site_ids,
     _site_filter_values,
 )
 from callbacks._helpers import (
@@ -2429,7 +2431,8 @@ def register_callbacks(app, limiter=None):
         primary_ids = _filter_site_ids(field, value, attributes)
         scoped = (
             {site_id: attributes[site_id] for site_id in primary_ids}
-            if primary_ids is not None else {}
+            if primary_ids is not None
+            else {}
         )
         fields = sorted({key for props in attributes.values() for key in props})
         enabled = bool(field) and value is not None
@@ -2449,7 +2452,7 @@ def register_callbacks(app, limiter=None):
         selection = selection or {}
         if attributes is None and selection.get("field"):
             raise PreventUpdate
-        return _filter_selection_site_ids(selection, attributes)
+        return _filter_group_site_ids(selection, attributes)
 
     @app.callback(
         Output("task-plot-selection", "data", allow_duplicate=True),
@@ -2517,8 +2520,15 @@ def register_callbacks(app, limiter=None):
             value2_value=no_update,
         ):
             return (
-                next_selection, field_value, filter_value, site_value, map_value,
-                options, disabled, field2_value, value2_value,
+                next_selection,
+                field_value,
+                filter_value,
+                site_value,
+                map_value,
+                options,
+                disabled,
+                field2_value,
+                value2_value,
             )
 
         if trigger == "task-view-navigation":
@@ -2529,16 +2539,14 @@ def register_callbacks(app, limiter=None):
                 restored,
                 restored.get("field"),
                 restored.get("value"),
-                restored.get("site"),
+                _selection_site_ids(restored),
                 "",
                 _site_filter_values(restored.get("field"), attributes),
                 not bool(restored.get("field")),
                 restored.get("field2"),
                 restored.get("value2"),
             )
-        year_selection = (
-            {"year": selection["year"]} if "year" in selection else {}
-        )
+        year_selection = {"year": selection["year"]} if "year" in selection else {}
         group_selection = (
             {"field": field, "value": value} if field and value is not None else {}
         )
@@ -2552,28 +2560,38 @@ def register_callbacks(app, limiter=None):
             return response({**group_selection, "year": ranking_year})
         if trigger == "clear-plot-selection-btn" and clear_all:
             return response(
-                year_selection, None, None, None, "",
-                field2_value=None, value2_value=None,
+                year_selection,
+                None,
+                None,
+                [],
+                "",
+                field2_value=None,
+                value2_value=None,
             )
         if trigger == "site-map-clear" and map_clear:
-            return response(group_selection, site_value=None, map_value="")
+            return response(group_selection, site_value=[], map_value="")
         if trigger == "site-map-selection" and map_site:
             return response(
-                {**group_selection, "site": map_site}, site_value=map_site,
+                {**group_selection, "sites": [str(map_site)]},
+                site_value=[str(map_site)],
             )
         if trigger == "site-defor-selector":
-            if selected_site == selection.get("site"):
+            selected_sites = _selection_site_ids({"sites": selected_site})
+            if set(selected_sites) == set(_selection_site_ids(selection)):
                 raise PreventUpdate
-            if selected_site:
-                group_selection["site"] = selected_site
+            if selected_sites:
+                group_selection["sites"] = selected_sites
             return response(group_selection, map_value="")
         if trigger == "site-filter-field":
             if field == selection.get("field"):
                 raise PreventUpdate
             return response(
                 {**year_selection, **({"field": field} if field else {})},
-                filter_value=None, site_value=None, map_value="",
-                field2_value=None, value2_value=None,
+                filter_value=None,
+                site_value=[],
+                map_value="",
+                field2_value=None,
+                value2_value=None,
             )
         if trigger == "site-filter-value":
             if field == selection.get("field") and value == selection.get("value"):
@@ -2583,7 +2601,10 @@ def register_callbacks(app, limiter=None):
             )
             return response(
                 {**year_selection, **next_selection},
-                site_value=None, map_value="", field2_value=None, value2_value=None,
+                site_value=[],
+                map_value="",
+                field2_value=None,
+                value2_value=None,
             )
         if trigger == "site-filter-field2":
             if field2 == selection.get("field2"):
@@ -2594,12 +2615,15 @@ def register_callbacks(app, limiter=None):
             else:
                 group_selection.pop("field2", None)
             return response(
-                group_selection, site_value=None, map_value="", value2_value=None,
+                group_selection,
+                site_value=[],
+                map_value="",
+                value2_value=None,
             )
         if trigger == "site-filter-value2":
             if field2 == selection.get("field2") and value2 == selection.get("value2"):
                 raise PreventUpdate
-            return response(group_selection, site_value=None, map_value="")
+            return response(group_selection, site_value=[], map_value="")
         raise PreventUpdate
 
     app.clientside_callback(
@@ -2612,13 +2636,16 @@ def register_callbacks(app, limiter=None):
 
     app.clientside_callback(
         """
-        function(filteredIds, mapChildren) {
+        function(filteredIds, selection, mapChildren) {
             const el = document.getElementById("task-sites-map");
             if (el) {
+                const rawSelected = selection?.sites ?? selection?.site;
+                const selectedSiteIds = Array.isArray(rawSelected)
+                    ? rawSelected.map(String) : rawSelected ? [String(rawSelected)] : [];
                 el._allowedSiteIds = Array.isArray(filteredIds)
                     ? new Set(filteredIds.map(String)) : null;
                 el.dispatchEvent(new CustomEvent("filter-sites", {
-                    detail: { siteIds: filteredIds }
+                    detail: { siteIds: filteredIds, selectedSiteIds }
                 }));
             }
             return window.dash_clientside.no_update;
@@ -2626,6 +2653,7 @@ def register_callbacks(app, limiter=None):
         """,
         Output("site-filtered-ids", "id"),
         Input("site-filtered-ids", "data"),
+        Input("task-plot-selection", "data"),
         Input("task-map-content", "children"),
     )
 
@@ -2634,10 +2662,16 @@ def register_callbacks(app, limiter=None):
         function(selection, attributes, rendered) {
             const next = selection || {};
             const previous = rendered || {};
+            const nextSites = next.sites ?? next.site ?? [];
+            const previousSites = previous.sites ?? previous.site ?? [];
+            const sameSites = JSON.stringify(
+                Array.isArray(nextSites) ? nextSites : [nextSites]
+            ) === JSON.stringify(
+                Array.isArray(previousSites) ? previousSites : [previousSites]
+            );
             if ((next.field && attributes == null) ||
-                ["site", "field", "value", "field2", "value2", "year", "error"].every(
-                    key => next[key] === previous[key]
-                )) {
+                (sameSites && ["field", "value", "field2", "value2", "year", "error"]
+                    .every(key => next[key] === previous[key]))) {
                 return window.dash_clientside.no_update;
             }
             return next;
@@ -2674,7 +2708,9 @@ def register_callbacks(app, limiter=None):
             raise PreventUpdate
         if any(
             selection.get(key)
-            and not any(selection[key] in props for props in (attributes or {}).values())
+            and not any(
+                selection[key] in props for props in (attributes or {}).values()
+            )
             for key in ("field", "field2")
         ):
             return dbc.Alert(
@@ -2682,8 +2718,9 @@ def register_callbacks(app, limiter=None):
             )
         filtered_ids = _filter_selection_site_ids(selection, attributes)
         try:
-            if selection.get("site"):
-                site_id = str(selection["site"])
+            selected_site_ids = _selection_site_ids(selection)
+            if len(selected_site_ids) == 1:
+                site_id = selected_site_ids[0]
                 if filtered_ids is not None and site_id not in filtered_ids:
                     return dbc.Alert(
                         "The selected site is not in the selected group.",
@@ -2767,10 +2804,20 @@ def register_callbacks(app, limiter=None):
             if not isinstance(graphs, list):
                 return graphs
             if filtered_ids is not None:
-                description = "selected group"
+                selected_site_ids = _selection_site_ids(selection)
+                description = (
+                    f"{len(selected_site_ids)} selected sites"
+                    if selected_site_ids
+                    else "selected group"
+                )
                 if field and value is not None:
                     label = "(missing)" if value == "null" else str(json.loads(value))
-                    description = f"{field} = {label}"
+                    group_description = f"{field} = {label}"
+                    description = (
+                        f"{group_description}; {description}"
+                        if selected_site_ids
+                        else group_description
+                    )
                 if selection.get("field2") and selection.get("value2") is not None:
                     token = selection["value2"]
                     label = "(missing)" if token == "null" else str(json.loads(token))
@@ -3277,34 +3324,69 @@ def register_callbacks(app, limiter=None):
         ]
         return rows, f"Total: {len(rows)}", no_update
 
-    # -- Admin: populate user select dropdown --------------------------------
+    # -- Admin: row actions --------------------------------------------------
 
     @app.callback(
-        Output("admin-user-select", "options"),
-        Input("user-management-table", "rowData"),
-    )
-    def update_user_select(row_data):
-        if not row_data:
-            return []
-        return [
-            {
-                "label": f"{r['name'] or r['email']} ({r['email']})"
-                + (f" [{r['app_access']}]" if r.get("app_access") != "active" else ""),
-                "value": r["id"],
-            }
-            for r in row_data
-        ]
-
-    @app.callback(
-        Output("admin-user-select", "value"),
-        Input("user-management-table", "cellClicked"),
+        Output("admin-user-action-modal", "is_open"),
+        Output("admin-user-action", "data"),
+        Output("admin-user-action-title", "children"),
+        Output("admin-user-action-target", "children"),
+        Output("admin-user-action-description", "children"),
+        Output("admin-role-controls", "style"),
+        Output("admin-role-select", "value"),
+        Output("admin-user-action-confirm", "children"),
+        Output("admin-user-action-confirm", "color"),
+        Input("user-management-table", "cellRendererData"),
+        Input("admin-user-action-cancel", "n_clicks"),
+        Input("admin-user-action-confirm", "n_clicks"),
+        State("user-management-table", "rowData"),
         prevent_initial_call=True,
     )
-    def select_user_from_grid(cell):
-        row = (cell or {}).get("rowData") or {}
-        if not row.get("id"):
+    def open_admin_user_action(event, cancel_clicks, confirm_clicks, rows):
+        if callback_context.triggered_id != "user-management-table":
+            return (False,) + (no_update,) * 8
+        user = get_current_user()
+        if not user or not user.is_admin:
             raise PreventUpdate
-        return row["id"]
+        value = (event or {}).get("value") or {}
+        action = value.get("action")
+        row = next((r for r in rows or [] if r.get("id") == value.get("user_id")), None)
+        if not row:
+            raise PreventUpdate
+        status = row.get("app_access")
+        if action == "approve" and status in ("pending", "revoked"):
+            title, color = "Approve", "success"
+            description = "Grant this user access with the selected role."
+        elif action == "role" and status == "active":
+            title, color = "Change Role", "info"
+            description = "Choose this user's role."
+        elif action == "revoke" and status == "active":
+            title, color = "Revoke Access", "warning"
+            description = (
+                "Revoke this user's access? Their sign-in ends within a few minutes. "
+                "Their app data will not be deleted."
+            )
+        elif action == "delete":
+            title, color = "Delete App Data", "danger"
+            description = (
+                "Delete all of this user's analysis tasks, results and other data "
+                "from the Avoided Emissions app? This cannot be undone. It does "
+                "not change their access or their Trends.Earth account; use "
+                "Revoke Access for that."
+            )
+        else:
+            raise PreventUpdate
+        return (
+            True,
+            {"user_id": row["id"], "action": action},
+            title,
+            f"{row.get('name') or row.get('email')} ({row.get('email') or row['id']})",
+            description,
+            {} if action in ("approve", "role") else {"display": "none"},
+            row.get("app_role") or "member",
+            title,
+            color,
+        )
 
     def _set_access(user_id, status, role, current_n, success_message):
         if not user_id:
@@ -3327,92 +3409,67 @@ def register_callbacks(app, limiter=None):
             Output("admin-user-action-result", "children", allow_duplicate=True),
             Output("admin-refresh-interval", "n_intervals", allow_duplicate=True),
         ],
-        Input("admin-approve-btn", "n_clicks"),
-        State("admin-user-select", "value"),
+        Input("admin-user-action-confirm", "n_clicks"),
+        State("admin-user-action", "data"),
         State("admin-role-select", "value"),
         State("admin-refresh-interval", "n_intervals"),
         prevent_initial_call=True,
     )
-    def handle_approve_user(n_clicks, user_id, role, current_n):
-        return _set_access(
-            user_id, "active", role or "member", current_n, "Access approved."
-        )
-
-    @app.callback(
-        [
-            Output("admin-user-action-result", "children", allow_duplicate=True),
-            Output("admin-refresh-interval", "n_intervals", allow_duplicate=True),
-        ],
-        Input("admin-role-btn", "n_clicks"),
-        State("admin-user-select", "value"),
-        State("admin-role-select", "value"),
-        State("admin-refresh-interval", "n_intervals"),
-        prevent_initial_call=True,
-    )
-    def handle_change_role(n_clicks, user_id, role, current_n):
-        return _set_access(user_id, "active", role, current_n, "Role updated.")
-
-    @app.callback(
-        [
-            Output("admin-user-action-result", "children", allow_duplicate=True),
-            Output("admin-refresh-interval", "n_intervals", allow_duplicate=True),
-        ],
-        Input("admin-revoke-btn", "n_clicks"),
-        State("admin-user-select", "value"),
-        State("admin-refresh-interval", "n_intervals"),
-        prevent_initial_call=True,
-    )
-    def handle_revoke_user(n_clicks, user_id, current_n):
-        return _set_access(
-            user_id,
-            "revoked",
-            None,
-            current_n,
-            "Access revoked. Their sign-in ends within a few minutes.",
-        )
-
-    # -- Admin: delete a user's app data (modal) -----------------------------
-
-    @app.callback(
-        Output("admin-delete-modal", "is_open"),
-        [
-            Input("admin-delete-btn", "n_clicks"),
-            Input("admin-delete-cancel", "n_clicks"),
-            Input("admin-delete-confirm", "n_clicks"),
-        ],
-        State("admin-delete-modal", "is_open"),
-        prevent_initial_call=True,
-    )
-    def toggle_admin_delete_modal(open_clicks, cancel_clicks, confirm_clicks, is_open):
-        ctx = callback_context
-        if not ctx.triggered:
+    def handle_admin_user_action(n_clicks, selection, role, current_n):
+        if not n_clicks:
             raise PreventUpdate
-        trigger = ctx.triggered[0]["prop_id"].split(".")[0]
-        return trigger == "admin-delete-btn"
-
-    @app.callback(
-        Output("admin-user-action-result", "children", allow_duplicate=True),
-        Input("admin-delete-confirm", "n_clicks"),
-        State("admin-user-select", "value"),
-        prevent_initial_call=True,
-    )
-    def handle_admin_delete_user_data(n_clicks, user_id):
+        user_id = (selection or {}).get("user_id")
+        action = (selection or {}).get("action")
         if not user_id:
-            return dbc.Alert("Please select a user.", color="warning", duration=4000)
+            return (
+                dbc.Alert("Please select a user.", color="warning", duration=4000),
+                no_update,
+            )
+        if action in ("approve", "role"):
+            if role not in ("member", "admin"):
+                return dbc.Alert(
+                    "Please select a valid role.", color="warning"
+                ), no_update
+            return _set_access(
+                user_id,
+                "active",
+                role,
+                current_n,
+                "Access approved." if action == "approve" else "Role updated.",
+            )
+        if action == "revoke":
+            return _set_access(
+                user_id,
+                "revoked",
+                None,
+                current_n,
+                "Access revoked. Their sign-in ends within a few minutes.",
+            )
+        if action != "delete":
+            return dbc.Alert("Unknown user action.", color="danger"), no_update
         user = get_current_user()
         if not user or not user.is_admin:
-            return dbc.Alert("Admin access required.", color="danger", duration=4000)
+            return (
+                dbc.Alert("Admin access required.", color="danger", duration=4000),
+                no_update,
+            )
         try:
             counts = delete_user_data(user_id)
         except Exception:
             logger.exception("Failed to delete app data for user %s", user_id)
-            return dbc.Alert(
-                "Deleting the user's data failed.", color="danger", duration=6000
+            return (
+                dbc.Alert(
+                    "Deleting the user's data failed.", color="danger", duration=6000
+                ),
+                no_update,
             )
-        return dbc.Alert(
-            f"Deleted {counts['tasks']} task(s) and related data.",
-            color="success",
-            duration=6000,
+        return (
+            dbc.Alert(
+                f"Deleted {counts['tasks']} task(s) and related data.",
+                color="success",
+                duration=6000,
+            ),
+            no_update,
         )
 
     # -- Self data deletion (modal) ------------------------------------------
@@ -3498,7 +3555,9 @@ def register_callbacks(app, limiter=None):
             return dbc.Alert(selection["error"], color="warning")
         if any(
             selection.get(key)
-            and not any(selection[key] in props for props in (attributes or {}).values())
+            and not any(
+                selection[key] in props for props in (attributes or {}).values()
+            )
             for key in ("field", "field2")
         ):
             return dbc.Alert(
@@ -3515,8 +3574,9 @@ def register_callbacks(app, limiter=None):
 
             available_ids = {str(total.site_id) for total in detail["totals"]}
             filtered_ids = _filter_selection_site_ids(selection, attributes)
-            if selection.get("site"):
-                site_id = str(selection["site"])
+            selected_site_ids = _selection_site_ids(selection)
+            if len(selected_site_ids) == 1:
+                site_id = selected_site_ids[0]
                 if filtered_ids is not None and site_id not in filtered_ids:
                     return dbc.Alert(
                         "The selected site is not in the selected group.",

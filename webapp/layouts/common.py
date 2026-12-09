@@ -570,6 +570,19 @@ RESULTS_YEARLY_COLUMNS = [
 
 USER_MANAGEMENT_COLUMNS = [
     {
+        "headerName": "",
+        "colId": "actions",
+        "cellRenderer": "UserActions",
+        "width": 64,
+        "minWidth": 64,
+        "maxWidth": 64,
+        "pinned": "left",
+        "sortable": False,
+        "filter": False,
+        "resizable": False,
+        "cellStyle": {"display": "flex", "alignItems": "center"},
+    },
+    {
         "headerName": "Name",
         "field": "name",
         "flex": 1.5,

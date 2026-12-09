@@ -1296,7 +1296,7 @@ def _filter_site_ids(field, value, attributes):
     ]
 
 
-def _filter_selection_site_ids(selection, attributes):
+def _filter_group_site_ids(selection, attributes):
     selection = selection or {}
     primary = _filter_site_ids(
         selection.get("field"), selection.get("value"), attributes
@@ -1310,6 +1310,41 @@ def _filter_selection_site_ids(selection, attributes):
         return primary
     allowed = set(secondary)
     return [site_id for site_id in primary if site_id in allowed]
+
+
+def _filter_selection_site_ids(selection, attributes):
+    group_ids = _filter_group_site_ids(selection, attributes)
+    selection = selection or {}
+    selected_ids = selection.get("sites")
+    if selected_ids is None:
+        selected_ids = selection.get("site")
+    if isinstance(selected_ids, str):
+        selected_ids = [selected_ids] if selected_ids else []
+    elif not isinstance(selected_ids, (list, tuple, set)):
+        selected_ids = []
+    if not selected_ids:
+        return group_ids
+
+    selected_ids = list(
+        dict.fromkeys(str(site_id) for site_id in selected_ids if site_id)
+    )
+    if group_ids is None:
+        return selected_ids
+    allowed = set(group_ids)
+    return [site_id for site_id in selected_ids if site_id in allowed]
+
+
+def _selection_site_ids(selection):
+    """Return canonical selected site IDs, accepting legacy single-site state."""
+    selection = selection or {}
+    site_ids = selection.get("sites")
+    if site_ids is None:
+        site_ids = selection.get("site")
+    if isinstance(site_ids, str):
+        return [site_ids] if site_ids else []
+    if isinstance(site_ids, (list, tuple, set)):
+        return list(dict.fromkeys(str(site_id) for site_id in site_ids if site_id))
+    return []
 
 
 def _build_plots(
@@ -2192,7 +2227,7 @@ def _build_plots(
         plots.append(
             dcc.Store(
                 id="site-filtered-ids",
-                data=_filter_selection_site_ids(selection, attributes),
+                data=_filter_group_site_ids(selection, attributes),
             )
         )
         plots.append(
@@ -2254,7 +2289,8 @@ def _build_plots(
                                         id="site-filter-field2",
                                         options=[
                                             {"label": name, "value": name}
-                                            for name in fields if name != field
+                                            for name in fields
+                                            if name != field
                                         ],
                                         value=selection.get("field2"),
                                         placeholder="No secondary filter",
@@ -2274,7 +2310,8 @@ def _build_plots(
                                     dcc.Dropdown(
                                         id="site-filter-value2",
                                         options=_site_filter_values(
-                                            selection.get("field2"), secondary_attributes
+                                            selection.get("field2"),
+                                            secondary_attributes,
                                         ),
                                         value=selection.get("value2"),
                                         placeholder="Select a value",
@@ -2288,7 +2325,7 @@ def _build_plots(
                         className="g-2 mt-2",
                     ),
                     html.Small(
-                        "Choose a group or an individual site; clear the selection to show all sites.",
+                        "Choose a group and/or one or more sites; clear the selection to show all sites.",
                         className="form-text text-muted",
                     ),
                 ],
@@ -2324,11 +2361,14 @@ def _build_plots(
             )
         )
         plots.append(
-            dbc.Select(
+            dcc.Dropdown(
                 id="site-defor-selector",
                 options=site_options_by_name,
-                value=selection.get("site"),
-                placeholder="Select a site...",
+                value=_selection_site_ids(selection),
+                multi=True,
+                searchable=True,
+                clearable=True,
+                placeholder="Select one or more sites...",
                 className="mb-3",
                 style={"maxWidth": "400px"},
             )
