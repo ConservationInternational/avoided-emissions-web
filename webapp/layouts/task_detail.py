@@ -173,7 +173,7 @@ def task_detail_layout(user, task_id, shared_token=None, search=None):
         dbc.Alert(
             [
                 html.I(className="bi bi-link-45deg me-2"),
-                "You are viewing a shared link. Results are read-only.",
+                "You are viewing shared results.",
             ],
             color="info",
             className="mb-3 py-2",
